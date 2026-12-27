@@ -2,6 +2,7 @@ mod empty;
 mod list;
 mod remove;
 mod restore;
+mod self_update;
 mod trash;
 mod ui;
 
@@ -58,11 +59,26 @@ enum Command {
         #[arg(value_enum)]
         shell: Shell,
     },
+    /// Check GitHub Releases and update toss to the latest version
+    Update {
+        /// Skip confirmation prompt and install immediately
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    match cli.command {
+    if let Some(Command::Update { yes }) = cli.command {
+        return self_update::run_update_cli(yes).map_err(|e| anyhow::anyhow!("{e}"));
+    }
+    let skip_check = matches!(cli.command, Some(Command::Completions { .. }));
+    let update_rx = if skip_check {
+        None
+    } else {
+        self_update::spawn_background_check()
+    };
+    let result = match cli.command {
         Some(Command::Put { files }) => trash::put(&files),
         Some(Command::List) => list::run(),
         Some(Command::Restore { overwrite }) => restore::run(overwrite),
@@ -73,6 +89,9 @@ fn main() -> Result<()> {
             generate(shell, &mut cmd, "toss", &mut io::stdout());
             Ok(())
         }
+        Some(Command::Update { .. }) => Ok(()),
         None => list::run(),
-    }
+    };
+    self_update::report_if_ready(update_rx);
+    result
 }
