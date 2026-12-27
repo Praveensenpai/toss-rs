@@ -71,6 +71,90 @@ fn restore_entry(entry: &TrashEntry, overwrite: bool) -> Result<()> {
     Ok(())
 }
 
+fn build_restore_row(idx: usize, e: &TrashEntry, selected: &HashSet<usize>) -> Row<'static> {
+    let mark = if selected.contains(&idx) {
+        "[✓]"
+    } else {
+        "[ ]"
+    };
+    Row::new(vec![
+        mark.to_string(),
+        e.deleted_at.format("%Y-%m-%d %H:%M:%S").to_string(),
+        format_size(e.size, BINARY),
+        e.original_path.to_string_lossy().to_string(),
+    ])
+}
+
+fn draw_restore_ui(
+    f: &mut ratatui::Frame,
+    entries: &[TrashEntry],
+    selected: &HashSet<usize>,
+    state: &mut TableState,
+) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(5),
+            Constraint::Length(3),
+        ])
+        .split(f.area());
+    let header_text = format!(
+        " RESTORE — Select items to restore ({}/{} selected)",
+        selected.len(),
+        entries.len()
+    );
+    f.render_widget(
+        Paragraph::new(header_text)
+            .style(ui::style_header())
+            .block(Block::default().borders(Borders::ALL)),
+        chunks[0],
+    );
+    let rows: Vec<Row> = entries
+        .iter()
+        .enumerate()
+        .map(|(idx, e)| build_restore_row(idx, e, selected))
+        .collect();
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(5),
+            Constraint::Length(20),
+            Constraint::Length(12),
+            Constraint::Min(30),
+        ],
+    )
+    .header(
+        Row::new(vec!["Sel", "Date Trashed", "Size", "Original Path"]).style(ui::style_header()),
+    )
+    .block(Block::default().borders(Borders::ALL))
+    .row_highlight_style(ui::style_selected());
+    f.render_stateful_widget(table, chunks[1], state);
+    let footer =
+        Paragraph::new(" [Space] Toggle | [a] Select All | [Enter] Restore Selected | [q] Cancel ")
+            .style(ui::style_dimmed())
+            .block(Block::default().borders(Borders::ALL));
+    f.render_widget(footer, chunks[2]);
+}
+
+fn step_selection(state: &mut TableState, len: usize, down: bool) {
+    let next = match state.selected() {
+        None => 0,
+        Some(_) if len == 0 => 0,
+        Some(i) if down => (i + 1) % len,
+        Some(0) => len - 1,
+        Some(i) => i - 1,
+    };
+    state.select(Some(next));
+}
+
+fn toggle_selected_row(selected: &mut HashSet<usize>, idx: Option<usize>) {
+    let Some(i) = idx else { return };
+    if !selected.remove(&i) {
+        selected.insert(i);
+    }
+}
+
 fn run_restore_tui(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     entries: &[TrashEntry],
@@ -79,127 +163,29 @@ fn run_restore_tui(
     if !entries.is_empty() {
         state.select(Some(0));
     }
-    let mut selected_indices: HashSet<usize> = HashSet::new();
-
+    let mut selected: HashSet<usize> = HashSet::new();
     loop {
-        terminal.draw(|f| {
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(3),
-                    Constraint::Min(5),
-                    Constraint::Length(3),
-                ])
-                .split(f.area());
-
-            let header_text = format!(
-                " ♻️  RESTORE — Select items to restore ({}/{} selected)",
-                selected_indices.len(),
-                entries.len()
-            );
-
-            let header = Paragraph::new(header_text)
-                .style(ui::style_header())
-                .block(Block::default().borders(Borders::ALL));
-            f.render_widget(header, chunks[0]);
-
-            let rows: Vec<Row> = entries
-                .iter()
-                .enumerate()
-                .map(|(idx, e)| {
-                    let mark = if selected_indices.contains(&idx) {
-                        "[✓]"
-                    } else {
-                        "[ ]"
-                    };
-                    Row::new(vec![
-                        mark.to_string(),
-                        e.deleted_at.format("%Y-%m-%d %H:%M:%S").to_string(),
-                        format_size(e.size, BINARY),
-                        e.original_path.to_string_lossy().to_string(),
-                    ])
-                })
-                .collect();
-
-            let table = Table::new(
-                rows,
-                [
-                    Constraint::Length(5),
-                    Constraint::Length(20),
-                    Constraint::Length(12),
-                    Constraint::Min(30),
-                ],
-            )
-            .header(
-                Row::new(vec!["Sel", "Date Trashed", "Size", "Original Path"])
-                    .style(ui::style_header()),
-            )
-            .block(Block::default().borders(Borders::ALL))
-            .row_highlight_style(ui::style_selected());
-
-            f.render_stateful_widget(table, chunks[1], &mut state);
-
-            let footer = Paragraph::new(
-                " [Space] Toggle | [a] Select All | [Enter] Restore Selected | [q] Cancel ",
-            )
-            .style(ui::style_dimmed())
-            .block(Block::default().borders(Borders::ALL));
-            f.render_widget(footer, chunks[2]);
-        })?;
-
-        if let Event::Key(key) = event::read()? {
-            match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => return Ok(HashSet::new()),
-                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    return Ok(HashSet::new())
-                }
-                KeyCode::Enter => return Ok(selected_indices),
-                KeyCode::Char(' ') => {
-                    if let Some(i) = state.selected() {
-                        if selected_indices.contains(&i) {
-                            selected_indices.remove(&i);
-                        } else {
-                            selected_indices.insert(i);
-                        }
-                    }
-                }
-                KeyCode::Char('a') => {
-                    if selected_indices.len() == entries.len() {
-                        selected_indices.clear();
-                    } else {
-                        selected_indices = (0..entries.len()).collect();
-                    }
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    let i = match state.selected() {
-                        Some(i) => {
-                            if entries.is_empty() || i >= entries.len() - 1 {
-                                0
-                            } else {
-                                i + 1
-                            }
-                        }
-                        None => 0,
-                    };
-                    state.select(Some(i));
-                }
-                KeyCode::Up | KeyCode::Char('k') => {
-                    let i = match state.selected() {
-                        Some(i) => {
-                            if entries.is_empty() {
-                                0
-                            } else if i == 0 {
-                                entries.len().saturating_sub(1)
-                            } else {
-                                i - 1
-                            }
-                        }
-                        None => 0,
-                    };
-                    state.select(Some(i));
-                }
-                _ => {}
+        terminal.draw(|f| draw_restore_ui(f, entries, &selected, &mut state))?;
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(HashSet::new()),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return Ok(HashSet::new());
             }
+            KeyCode::Enter => return Ok(selected),
+            KeyCode::Char(' ') => toggle_selected_row(&mut selected, state.selected()),
+            KeyCode::Char('a') => {
+                selected = if selected.len() == entries.len() {
+                    HashSet::new()
+                } else {
+                    (0..entries.len()).collect()
+                };
+            }
+            KeyCode::Down | KeyCode::Char('j') => step_selection(&mut state, entries.len(), true),
+            KeyCode::Up | KeyCode::Char('k') => step_selection(&mut state, entries.len(), false),
+            _ => {}
         }
     }
 }

@@ -38,9 +38,7 @@ pub fn style_success() -> Style {
 }
 
 pub fn style_warn() -> Style {
-    Style::default()
-        .fg(COLOR_WARN)
-        .add_modifier(Modifier::BOLD)
+    Style::default().fg(COLOR_WARN).add_modifier(Modifier::BOLD)
 }
 
 pub fn style_alert() -> Style {

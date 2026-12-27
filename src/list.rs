@@ -1,590 +1,341 @@
+mod view;
+
 use crate::trash::{self, TrashEntry};
-use crate::ui::{self, FeedbackKind};
+use crate::ui::FeedbackKind;
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{self, Event, KeyCode, KeyModifiers},
+    event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use humansize::{format_size, BINARY};
-use ratatui::{
-    backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout},
-    text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Row, Table, TableState},
-    Terminal,
-};
+use ratatui::{backend::CrosstermBackend, widgets::TableState, Terminal};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::time::{Duration, Instant};
+use view::{draw_list_ui, ListViewData};
 
-pub fn run() -> Result<()> {
-    let mut entries = trash::list_entries()?;
+struct AppState {
+    entries: Vec<TrashEntry>,
+    table: TableState,
+    filter: String,
+    searching: bool,
+    selected: HashSet<usize>,
+    feedback: Option<(String, FeedbackKind, Instant)>,
+    visual_anchor: Option<(usize, HashSet<usize>)>,
+    restored_count: usize,
+    deleted_count: usize,
+}
 
-    if entries.is_empty() {
-        println!("Trash is empty 🗑️");
-        return Ok(());
+impl AppState {
+    fn new(entries: Vec<TrashEntry>) -> Self {
+        let mut table = TableState::default();
+        if !entries.is_empty() {
+            table.select(Some(0));
+        }
+        Self {
+            entries,
+            table,
+            filter: String::new(),
+            searching: false,
+            selected: HashSet::new(),
+            feedback: None,
+            visual_anchor: None,
+            restored_count: 0,
+            deleted_count: 0,
+        }
     }
 
+    fn set_feedback(&mut self, msg: String, kind: FeedbackKind) {
+        self.feedback = Some((msg, kind, Instant::now()));
+    }
+
+    fn filtered_indices(&self) -> Vec<usize> {
+        let needle = self.filter.to_lowercase();
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, e)| {
+                let hay = e.original_path.to_string_lossy().to_lowercase();
+                (needle.is_empty() || hay.contains(&needle)).then_some(idx)
+            })
+            .collect()
+    }
+
+    fn target_indices(&self, filtered: &[usize]) -> Vec<usize> {
+        if !self.selected.is_empty() {
+            return self.selected.iter().copied().collect();
+        }
+        self.table
+            .selected()
+            .and_then(|i| filtered.get(i).copied())
+            .into_iter()
+            .collect()
+    }
+
+    fn reload_entries(&mut self) -> Result<bool> {
+        self.entries = trash::list_entries()?;
+        self.selected.clear();
+        self.visual_anchor = None;
+        if self.entries.is_empty() {
+            return Ok(true);
+        }
+        if let Some(i) = self.table.selected() {
+            self.table.select(Some(i.min(self.entries.len() - 1)));
+        }
+        Ok(false)
+    }
+
+    fn handle_search_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.filter.clear();
+                self.searching = false;
+            }
+            KeyCode::Enter => self.searching = false,
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            KeyCode::Char(c) => self.filter.push(c),
+            _ => {}
+        }
+    }
+
+    fn toggle_visual(&mut self, filtered: &[usize]) {
+        if self.visual_anchor.is_some() {
+            self.visual_anchor = None;
+            let count = self.selected.len();
+            self.set_feedback(format!("Selected {count} item(s)"), FeedbackKind::Info);
+            return;
+        }
+        let Some(i) = self.table.selected().filter(|&i| i < filtered.len()) else {
+            return;
+        };
+        self.visual_anchor = Some((i, self.selected.clone()));
+        self.selected.insert(filtered[i]);
+        self.set_feedback(
+            "VISUAL MODE: Move with j/k to select range, v/Esc to exit".to_string(),
+            FeedbackKind::Info,
+        );
+    }
+
+    fn toggle_current(&mut self, filtered: &[usize]) {
+        let Some(i) = self.table.selected().filter(|&i| i < filtered.len()) else {
+            return;
+        };
+        let real_idx = filtered[i];
+        if !self.selected.remove(&real_idx) {
+            self.selected.insert(real_idx);
+        }
+    }
+
+    fn toggle_all(&mut self, filtered: &[usize]) {
+        if self.selected.len() == filtered.len() {
+            self.selected.clear();
+            self.set_feedback("Deselected all items".to_string(), FeedbackKind::Info);
+        } else {
+            self.selected = filtered.iter().copied().collect();
+            let count = self.selected.len();
+            self.set_feedback(format!("Selected all {count} item(s)"), FeedbackKind::Info);
+        }
+    }
+
+    fn apply_one_entry(&mut self, entry: &TrashEntry, is_restore: bool) -> Result<String> {
+        let name = entry
+            .original_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| entry.original_path.to_string_lossy().into_owned());
+        if is_restore {
+            restore_entry(entry, true)?;
+            self.restored_count += 1;
+        } else {
+            delete_entry(entry)?;
+            self.deleted_count += 1;
+        }
+        Ok(name)
+    }
+
+    fn apply_batch(&mut self, filtered: &[usize], is_restore: bool) -> Result<bool> {
+        let targets = self.target_indices(filtered);
+        let mut ok_names = Vec::new();
+        let mut errors = Vec::new();
+        for idx in targets {
+            let entry = self.entries[idx].clone();
+            match self.apply_one_entry(&entry, is_restore) {
+                Ok(name) => ok_names.push(name),
+                Err(e) => errors.push(format!("{e}")),
+            }
+        }
+        report_batch(self, &ok_names, &errors, is_restore);
+        self.reload_entries()
+    }
+
+    fn move_selection(&mut self, filtered: &[usize], down: bool) {
+        let len = filtered.len();
+        let next = match self.table.selected() {
+            None => 0,
+            Some(_) if len == 0 => 0,
+            Some(i) if down => (i + 1) % len,
+            Some(0) => len - 1,
+            Some(i) => i - 1,
+        };
+        self.table.select(Some(next));
+        let Some((anchor, ref base)) = self.visual_anchor else {
+            return;
+        };
+        let mut updated = base.clone();
+        for &idx in filtered
+            .iter()
+            .take(anchor.max(next) + 1)
+            .skip(anchor.min(next))
+        {
+            updated.insert(idx);
+        }
+        self.selected = updated;
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, filtered: &[usize]) -> Result<bool> {
+        if self.searching {
+            self.handle_search_key(key);
+            return Ok(false);
+        }
+        match key.code {
+            KeyCode::Esc if self.visual_anchor.is_some() => {
+                self.visual_anchor = None;
+                let count = self.selected.len();
+                self.set_feedback(
+                    format!("Exited visual mode ({count} selected)"),
+                    FeedbackKind::Info,
+                );
+            }
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(true),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(true),
+            KeyCode::Char('/') => {
+                self.searching = true;
+                self.visual_anchor = None;
+                self.feedback = None;
+            }
+            KeyCode::Char('v') => self.toggle_visual(filtered),
+            KeyCode::Char(' ') | KeyCode::Enter => self.toggle_current(filtered),
+            KeyCode::Char('a') => self.toggle_all(filtered),
+            KeyCode::Char('r') => return self.apply_batch(filtered, true),
+            KeyCode::Char('d') | KeyCode::Delete => return self.apply_batch(filtered, false),
+            KeyCode::Down | KeyCode::Char('j') => self.move_selection(filtered, true),
+            KeyCode::Up | KeyCode::Char('k') => self.move_selection(filtered, false),
+            _ => {}
+        }
+        Ok(false)
+    }
+}
+
+fn report_batch(app: &mut AppState, ok_names: &[String], errors: &[String], is_restore: bool) {
+    if ok_names.is_empty() {
+        if let Some(first_err) = errors.first() {
+            app.set_feedback(format!("Failed: {first_err}"), FeedbackKind::Alert);
+        }
+        return;
+    }
+    let (msg, kind) = if is_restore {
+        let label = if ok_names.len() == 1 {
+            format!("✔ Restored '{}'", ok_names[0])
+        } else {
+            format!("✔ Restored {} items", ok_names.len())
+        };
+        (label, FeedbackKind::Success)
+    } else {
+        let label = if ok_names.len() == 1 {
+            format!("Deleted '{}'", ok_names[0])
+        } else {
+            format!("Permanently deleted {} items", ok_names.len())
+        };
+        (label, FeedbackKind::Warn)
+    };
+    app.set_feedback(msg, kind);
+}
+
+pub fn run() -> Result<()> {
+    let entries = trash::list_entries()?;
+    if entries.is_empty() {
+        println!("Trash is empty");
+        return Ok(());
+    }
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
-    let mut restored_count = 0;
-    let mut deleted_count = 0;
-
-    let res = run_app(&mut terminal, &mut entries, &mut restored_count, &mut deleted_count);
-
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    let mut app = AppState::new(entries);
+    let res = run_app(&mut terminal, &mut app);
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
-
-    if restored_count > 0 {
-        println!("✔ Restored {} item(s)", restored_count);
+    if app.restored_count > 0 {
+        println!("✔ Restored {} item(s)", app.restored_count);
     }
-    if deleted_count > 0 {
-        println!("🗑️ Permanently deleted {} item(s)", deleted_count);
+    if app.deleted_count > 0 {
+        println!("Permanently deleted {} item(s)", app.deleted_count);
     }
-
     res
 }
 
 fn run_app(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    entries: &mut Vec<TrashEntry>,
-    restored_count: &mut usize,
-    deleted_count: &mut usize,
+    app: &mut AppState,
 ) -> Result<()> {
-    let mut state = TableState::default();
-    if !entries.is_empty() {
-        state.select(Some(0));
-    }
-    let mut filter = String::new();
-    let mut searching = false;
-    let mut selected_indices: HashSet<usize> = HashSet::new();
-    let mut feedback: Option<(String, FeedbackKind, Instant)> = None;
-    let mut visual_anchor: Option<(usize, HashSet<usize>)> = None;
-
     loop {
-        if let Some((_, _, time)) = &feedback {
-            if time.elapsed() >= Duration::from_secs(3) {
-                feedback = None;
-            }
+        if app
+            .feedback
+            .as_ref()
+            .is_some_and(|(_, _, t)| t.elapsed() >= Duration::from_secs(3))
+        {
+            app.feedback = None;
         }
-
-        let filtered_indices: Vec<usize> = entries
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, e)| {
-                if filter.is_empty()
-                    || e.original_path
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .contains(&filter.to_lowercase())
-                {
-                    Some(idx)
-                } else {
-                    None
-                }
-            })
-            .collect();
-
+        let filtered = app.filtered_indices();
         terminal.draw(|f| {
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(3),
-                    Constraint::Min(5),
-                    Constraint::Length(3),
-                ])
-                .split(f.area());
-
-            let total_size: u64 = filtered_indices.iter().map(|&idx| entries[idx].size).sum();
-            let header_spans = if visual_anchor.is_some() {
-                vec![
-                    Span::styled(
-                        format!(
-                            " 🗑️  TOSS — Trashed Items ({}) | Selected: {} | Total Size: {}",
-                            filtered_indices.len(),
-                            selected_indices.len(),
-                            format_size(total_size, BINARY)
-                        ),
-                        ui::style_header(),
-                    ),
-                    Span::raw("   "),
-                    Span::styled(" [VISUAL RANGE] ", ui::style_selected()),
-                ]
-            } else {
-                vec![Span::styled(
-                    format!(
-                        " 🗑️  TOSS — Trashed Items ({}) | Selected: {} | Total Size: {}",
-                        filtered_indices.len(),
-                        selected_indices.len(),
-                        format_size(total_size, BINARY)
-                    ),
-                    ui::style_header(),
-                )]
+            let data = ListViewData {
+                entries: &app.entries,
+                filtered: &filtered,
+                selected: &app.selected,
+                visual_anchor: app.visual_anchor.as_ref().map(|(a, _)| *a),
+                searching: app.searching,
+                filter: &app.filter,
+                feedback: app.feedback.as_ref(),
             };
-
-            let header = Paragraph::new(Line::from(header_spans))
-                .block(Block::default().borders(Borders::ALL));
-            f.render_widget(header, chunks[0]);
-
-            let cur_selected = state.selected().unwrap_or(0);
-            let rows: Vec<Row> = filtered_indices
-                .iter()
-                .enumerate()
-                .map(|(list_pos, &real_idx)| {
-                    let e = &entries[real_idx];
-                    let in_visual = if let Some((anchor, _)) = visual_anchor {
-                        let start = anchor.min(cur_selected);
-                        let end = anchor.max(cur_selected);
-                        list_pos >= start && list_pos <= end
-                    } else {
-                        false
-                    };
-
-                    let mark = if selected_indices.contains(&real_idx) || in_visual {
-                        "[✓]"
-                    } else {
-                        "[ ]"
-                    };
-
-                    let mut row = Row::new(vec![
-                        mark.to_string(),
-                        e.deleted_at.format("%Y-%m-%d %H:%M:%S").to_string(),
-                        format_size(e.size, BINARY),
-                        e.original_path.to_string_lossy().to_string(),
-                    ]);
-
-                    if in_visual {
-                        row = row.style(
-                            ratatui::style::Style::default()
-                                .fg(ratatui::style::Color::Cyan)
-                                .add_modifier(ratatui::style::Modifier::BOLD),
-                        );
-                    }
-
-                    row
-                })
-                .collect();
-
-            let table = Table::new(
-                rows,
-                [
-                    Constraint::Length(5),
-                    Constraint::Length(20),
-                    Constraint::Length(12),
-                    Constraint::Min(30),
-                ],
-            )
-            .header(
-                Row::new(vec!["Sel", "Date Trashed", "Size", "Original Path"])
-                    .style(ui::style_header()),
-            )
-            .block(Block::default().borders(Borders::ALL))
-            .row_highlight_style(ui::style_selected());
-
-            f.render_stateful_widget(table, chunks[1], &mut state);
-
-            let footer = if searching {
-                let match_count = filtered_indices.len();
-                let spans = vec![
-                    Span::styled(" 🔍 Search: ", ui::style_header()),
-                    Span::styled(
-                        if filter.is_empty() {
-                            "type to filter..."
-                        } else {
-                            &filter
-                        },
-                        ui::style_warn(),
-                    ),
-                    Span::styled(
-                        format!(
-                            " ({} match{}) ",
-                            match_count,
-                            if match_count == 1 { "" } else { "es" }
-                        ),
-                        ui::style_dimmed(),
-                    ),
-                    Span::styled("[Enter] Done | [Esc] Clear", ui::style_dimmed()),
-                ];
-                Paragraph::new(Line::from(spans)).block(Block::default().borders(Borders::ALL))
-            } else if visual_anchor.is_some() {
-                let spans = vec![
-                    Span::styled(" [VISUAL] ", ui::style_selected()),
-                    Span::styled(
-                        " [j/k] Select Range | [v/Esc] Exit Visual | [r] Restore | [d] Delete | [q] Quit",
-                        ui::style_dimmed(),
-                    ),
-                ];
-                Paragraph::new(Line::from(spans)).block(Block::default().borders(Borders::ALL))
-            } else {
-                Paragraph::new(
-                    " [Space/Enter] Toggle | [v] Visual | [r] Restore | [d] Delete | [/] Filter | [a] All | [q] Quit",
-                )
-                .style(ui::style_dimmed())
-                .block(Block::default().borders(Borders::ALL))
-            };
-
-            f.render_widget(footer, chunks[2]);
-
-            if let Some((msg, kind, _)) = &feedback {
-                let (border_color, text_style) = match kind {
-                    FeedbackKind::Success => (
-                        ui::COLOR_SUCCESS,
-                        ui::style_success(),
-                    ),
-                    FeedbackKind::Warn => (
-                        ui::COLOR_WARN,
-                        ui::style_warn(),
-                    ),
-                    FeedbackKind::Alert => (
-                        ui::COLOR_ALERT,
-                        ui::style_alert(),
-                    ),
-                    FeedbackKind::Info => (
-                        ui::COLOR_ACCENT,
-                        ui::style_header(),
-                    ),
-                };
-
-                let toast_width = (msg.chars().count() as u16 + 4)
-                    .max(24)
-                    .min(f.area().width.saturating_sub(4));
-                let toast_height = 3;
-                let toast_x = f.area().width.saturating_sub(toast_width + 2);
-                let toast_y = chunks[0].y + chunks[0].height;
-
-                let toast_area =
-                    ratatui::layout::Rect::new(toast_x, toast_y, toast_width, toast_height);
-
-                f.render_widget(Clear, toast_area);
-                let toast_block = Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(ratatui::style::Style::default().fg(border_color));
-                let toast_p = Paragraph::new(format!(" {}", msg))
-                    .style(text_style)
-                    .block(toast_block);
-                f.render_widget(toast_p, toast_area);
-            }
+            draw_list_ui(f, &data, &mut app.table);
         })?;
-
-        if event::poll(Duration::from_millis(100))? {
-            if let Event::Key(key) = event::read()? {
-            if searching {
-                match key.code {
-                    KeyCode::Esc => {
-                        filter.clear();
-                        searching = false;
-                    }
-                    KeyCode::Enter => {
-                        searching = false;
-                    }
-                    KeyCode::Backspace => {
-                        filter.pop();
-                    }
-                    KeyCode::Char(c) => {
-                        filter.push(c);
-                    }
-                    _ => {}
-                }
-            } else {
-                match key.code {
-                    KeyCode::Esc if visual_anchor.is_some() => {
-                        visual_anchor = None;
-                        feedback = Some((
-                            format!("Exited visual mode ({} selected)", selected_indices.len()),
-                            FeedbackKind::Info,
-                            Instant::now(),
-                        ));
-                    }
-                    KeyCode::Char('q') | KeyCode::Esc => break,
-                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
-                    KeyCode::Char('/') => {
-                        searching = true;
-                        visual_anchor = None;
-                        feedback = None;
-                    }
-                    KeyCode::Char('v') => {
-                        if visual_anchor.is_none() {
-                            if let Some(i) = state.selected() {
-                                if i < filtered_indices.len() {
-                                    visual_anchor = Some((i, selected_indices.clone()));
-                                    selected_indices.insert(filtered_indices[i]);
-                                    feedback = Some((
-                                        "VISUAL MODE: Move with j/k to select range, v/Esc to exit"
-                                            .to_string(),
-                                        FeedbackKind::Info,
-                                        Instant::now(),
-                                    ));
-                                }
-                            }
-                        } else {
-                            visual_anchor = None;
-                            feedback = Some((
-                                format!("Selected {} item(s)", selected_indices.len()),
-                                FeedbackKind::Info,
-                                Instant::now(),
-                            ));
-                        }
-                    }
-                    KeyCode::Char(' ') | KeyCode::Enter => {
-                        if let Some(i) = state.selected() {
-                            if i < filtered_indices.len() {
-                                let real_idx = filtered_indices[i];
-                                if selected_indices.contains(&real_idx) {
-                                    selected_indices.remove(&real_idx);
-                                } else {
-                                    selected_indices.insert(real_idx);
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Char('a') => {
-                        if selected_indices.len() == filtered_indices.len() {
-                            selected_indices.clear();
-                            feedback = Some((
-                                "Deselected all items".to_string(),
-                                FeedbackKind::Info,
-                                Instant::now(),
-                            ));
-                        } else {
-                            selected_indices = filtered_indices.iter().copied().collect();
-                            feedback = Some((
-                                format!("Selected all {} item(s)", selected_indices.len()),
-                                FeedbackKind::Info,
-                                Instant::now(),
-                            ));
-                        }
-                    }
-                    KeyCode::Char('r') => {
-                        let to_restore: Vec<usize> = if !selected_indices.is_empty() {
-                            selected_indices.iter().copied().collect()
-                        } else if let Some(i) = state.selected() {
-                            if i < filtered_indices.len() {
-                                vec![filtered_indices[i]]
-                            } else {
-                                vec![]
-                            }
-                        } else {
-                            vec![]
-                        };
-
-                        let mut restored_names = Vec::new();
-                        let mut errors = Vec::new();
-
-                        for idx in to_restore {
-                            let entry = &entries[idx];
-                            let name = entry
-                                .original_path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| {
-                                    entry.original_path.to_string_lossy().to_string()
-                                });
-
-                            match restore_entry(entry, true) {
-                                Ok(_) => {
-                                    *restored_count += 1;
-                                    restored_names.push(name);
-                                }
-                                Err(e) => {
-                                    errors.push(format!("{}: {}", name, e));
-                                }
-                            }
-                        }
-
-                        if !restored_names.is_empty() {
-                            if restored_names.len() == 1 {
-                                feedback = Some((
-                                    format!("✔ Restored '{}'", restored_names[0]),
-                                    FeedbackKind::Success,
-                                    Instant::now(),
-                                ));
-                            } else {
-                                feedback = Some((
-                                    format!("✔ Restored {} items", restored_names.len()),
-                                    FeedbackKind::Success,
-                                    Instant::now(),
-                                ));
-                            }
-                        } else if !errors.is_empty() {
-                            feedback = Some((
-                                format!("❌ Failed: {}", errors[0]),
-                                FeedbackKind::Alert,
-                                Instant::now(),
-                            ));
-                        }
-
-                        *entries = trash::list_entries()?;
-                        selected_indices.clear();
-                        visual_anchor = None;
-                        if entries.is_empty() {
-                            break;
-                        }
-                        if let Some(i) = state.selected() {
-                            state.select(Some(i.min(entries.len().saturating_sub(1))));
-                        }
-                    }
-                    KeyCode::Char('d') | KeyCode::Delete => {
-                        let to_delete: Vec<usize> = if !selected_indices.is_empty() {
-                            selected_indices.iter().copied().collect()
-                        } else if let Some(i) = state.selected() {
-                            if i < filtered_indices.len() {
-                                vec![filtered_indices[i]]
-                            } else {
-                                vec![]
-                            }
-                        } else {
-                            vec![]
-                        };
-
-                        let mut deleted_names = Vec::new();
-                        let mut errors = Vec::new();
-
-                        for idx in to_delete {
-                            let entry = &entries[idx];
-                            let name = entry
-                                .original_path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| {
-                                    entry.original_path.to_string_lossy().to_string()
-                                });
-
-                            match delete_entry(entry) {
-                                Ok(_) => {
-                                    *deleted_count += 1;
-                                    deleted_names.push(name);
-                                }
-                                Err(e) => {
-                                    errors.push(format!("{}: {}", name, e));
-                                }
-                            }
-                        }
-
-                        if !deleted_names.is_empty() {
-                            if deleted_names.len() == 1 {
-                                feedback = Some((
-                                    format!("🗑️ Deleted '{}'", deleted_names[0]),
-                                    FeedbackKind::Warn,
-                                    Instant::now(),
-                                ));
-                            } else {
-                                feedback = Some((
-                                    format!(
-                                        "🗑️ Permanently deleted {} items",
-                                        deleted_names.len()
-                                    ),
-                                    FeedbackKind::Warn,
-                                    Instant::now(),
-                                ));
-                            }
-                        } else if !errors.is_empty() {
-                            feedback = Some((
-                                format!("❌ Failed: {}", errors[0]),
-                                FeedbackKind::Alert,
-                                Instant::now(),
-                            ));
-                        }
-
-                        *entries = trash::list_entries()?;
-                        selected_indices.clear();
-                        visual_anchor = None;
-                        if entries.is_empty() {
-                            break;
-                        }
-                        if let Some(i) = state.selected() {
-                            state.select(Some(i.min(entries.len().saturating_sub(1))));
-                        }
-                    }
-                    KeyCode::Down | KeyCode::Char('j') => {
-                        let i = match state.selected() {
-                            Some(i) => {
-                                if filtered_indices.is_empty() || i >= filtered_indices.len() - 1 {
-                                    0
-                                } else {
-                                    i + 1
-                                }
-                            }
-                            None => 0,
-                        };
-                        state.select(Some(i));
-                        if let Some((anchor, ref base_selected)) = visual_anchor {
-                            let start = anchor.min(i);
-                            let end = anchor.max(i);
-                            selected_indices = base_selected.clone();
-                            for idx in start..=end {
-                                if idx < filtered_indices.len() {
-                                    selected_indices.insert(filtered_indices[idx]);
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        let i = match state.selected() {
-                            Some(i) => {
-                                if filtered_indices.is_empty() {
-                                    0
-                                } else if i == 0 {
-                                    filtered_indices.len().saturating_sub(1)
-                                } else {
-                                    i - 1
-                                }
-                            }
-                            None => 0,
-                        };
-                        state.select(Some(i));
-                        if let Some((anchor, ref base_selected)) = visual_anchor {
-                            let start = anchor.min(i);
-                            let end = anchor.max(i);
-                            selected_indices = base_selected.clone();
-                            for idx in start..=end {
-                                if idx < filtered_indices.len() {
-                                    selected_indices.insert(filtered_indices[idx]);
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
+        if !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if app.handle_key(key, &filtered)? {
+            return Ok(());
         }
     }
-    }
-
-    Ok(())
 }
 
 fn restore_entry(entry: &TrashEntry, overwrite: bool) -> Result<()> {
     let target = &entry.original_path;
-
     if target.exists() && !overwrite {
         return Ok(());
     }
-
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-
     fs::rename(&entry.trash_path, target)
         .with_context(|| format!("Failed to restore to {}", target.display()))?;
-
     let _ = fs::remove_file(&entry.info_path);
     Ok(())
 }
 
 fn delete_entry(entry: &TrashEntry) -> Result<()> {
     if entry.trash_path.exists() {
-        if entry.trash_path.is_dir() {
-            let _ = fs::remove_dir_all(&entry.trash_path);
+        let _ = if entry.trash_path.is_dir() {
+            fs::remove_dir_all(&entry.trash_path)
         } else {
-            let _ = fs::remove_file(&entry.trash_path);
-        }
+            fs::remove_file(&entry.trash_path)
+        };
     }
     let _ = fs::remove_file(&entry.info_path);
     Ok(())

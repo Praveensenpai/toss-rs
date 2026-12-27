@@ -151,20 +151,21 @@ fn parse_trashinfo(info_path: &Path, files_dir: &Path) -> Result<TrashEntry> {
     })
 }
 
+fn decode_hex_escape(bytes: &mut std::str::Bytes<'_>) -> Option<char> {
+    let f = bytes.next()?;
+    let s = bytes.next()?;
+    let hex_str = format!("{}{}", f as char, s as char);
+    u8::from_str_radix(&hex_str, 16).ok().map(|b| b as char)
+}
+
 fn url_decode(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
-    let mut bytes = input.bytes().peekable();
-
+    let mut bytes = input.bytes();
     while let Some(b) = bytes.next() {
         if b == b'%' {
-            let first = bytes.next();
-            let second = bytes.next();
-            if let (Some(f), Some(s)) = (first, second) {
-                let hex_str = format!("{}{}", f as char, s as char);
-                if let Ok(byte_val) = u8::from_str_radix(&hex_str, 16) {
-                    result.push(byte_val as char);
-                    continue;
-                }
+            if let Some(ch) = decode_hex_escape(&mut bytes) {
+                result.push(ch);
+                continue;
             }
         }
         result.push(b as char);

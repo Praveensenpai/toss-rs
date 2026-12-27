@@ -116,10 +116,10 @@ detect_target() {
 
 1. **Error Output to Stderr**:
    ```bash
-   log_info()  { printf "\033[1;34mℹ\033[0m %s\n" "$*" >&2; }
-   log_warn()  { printf "\033[1;33m⚠\033[0m %s\n" "$*" >&2; }
-   log_error() { printf "\033[1;31m✖\033[0m %s\n" "$*" >&2; }
-   log_ok()    { printf "\033[1;32m✔\033[0m %s\n" "$*" >&2; }
+   log_info()  { printf "\033[1;34m[INFO]\033[0m %s\n" "$*" >&2; }
+   log_warn()  { printf "\033[1;33m[WARN]\033[0m %s\n" "$*" >&2; }
+   log_error() { printf "\033[1;31m[ERROR]\033[0m %s\n" "$*" >&2; }
+   log_ok()    { printf "\033[1;32m[OK]\033[0m %s\n" "$*" >&2; }
    ```
 2. **TTY Awareness**:
    Only print colors and interactive prompts when attached to a real terminal:
@@ -135,17 +135,18 @@ detect_target() {
 
 ---
 
-## 8. Verification Checklist
+## 8. Quality Gate & Live Verification Checklist
 
 Before finishing changes to any shell script:
 
 ```bash
-# 1. Syntax check
+# Quality gates (not verification)
 bash -n script.sh
-
-# 2. Strict static analysis
 shellcheck -x script.sh
 
-# 3. Dry run execution
+# Live verification: execute the changed script behavior with real inputs
 ./script.sh --dry-run
+./script.sh <real-arguments-for-changed-path>
 ```
+
+> Syntax checks, ShellCheck, and `--dry-run` are gates. Verify the changed behavior by running the script with real inputs and inspecting output, exit codes, and side effects per `systematic-code-verification`.
