@@ -105,7 +105,7 @@ echo "alias rm='toss put'" >> ~/.config/fish/config.fish
 | :--- | :--- |
 | `toss put <files>` | Move files or directories to the trashcan |
 | `toss list` / `toss` | Open interactive TUI to browse trashed files |
-| `toss restore` | Open interactive multi-select TUI to restore files |
+| `toss restore` | Open interactive multi-select TUI to restore files (conflict prompt: Skip / Keep Both / Replace, default Skip) |
 | `toss restore --overwrite` | Restore files and overwrite existing files if present |
 | `toss empty` | Permanently delete all trashed files |
 | `toss empty 7` | Empty files trashed more than 7 days ago |
@@ -117,7 +117,7 @@ echo "alias rm='toss put'" >> ~/.config/fish/config.fish
 - **`/`**: Live search & filter
 - **`Space` / `Enter`**: Toggle selection
 - **`v`**: Visual range mode (auto-selects rows as you navigate with `j`/`k`)
-- **`r`**: Restore selected / highlighted items
+- **`r`**: Restore selected / highlighted items (opens a conflict prompt defaulting to **Skip** with **Keep Both** and **Replace** options when a destination already exists)
 - **`d`**: Permanently delete selected / highlighted items
 - **`a`**: Select all / Deselect all
 - **`q` or `Esc`**: Quit / Close

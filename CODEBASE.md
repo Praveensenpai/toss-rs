@@ -23,13 +23,17 @@ Entrypoint ──> CLI/Parser ──> Domain Logic ──> Infra/IO
   fn run (days : Option < u64 >) -> Result < () >
   ```
 
+### `src/list/batch.rs` (Role: general, Lines: 143)
+- **Responsibility**: Core general logic in src/list/batch.rs
+- **Imports**: use super :: AppState , use crate :: restore :: { has_conflict , prompt_conflict_in_tui , restore_with_action , ConflictAction , RestoreOutcome , } , use crate :: trash :: TrashEntry , use crate :: ui :: FeedbackKind , use anyhow :: Result , use ratatui :: { backend :: CrosstermBackend , Terminal } , use std :: fs , use std :: io 
+
 ### `src/list/view.rs` (Role: general, Lines: 172)
 - **Responsibility**: Core general logic in src/list/view.rs
 - **Imports**: use crate :: trash :: TrashEntry , use crate :: ui :: { self , FeedbackKind } , use humansize :: { format_size , BINARY } , use ratatui :: { layout :: { Constraint , Direction , Layout , Rect } , style :: { Color , Modifier , Style } , text :: { Line , Span } , widgets :: { Block , Borders , Clear , Paragraph , Row , Table , TableState } , Frame , } , use std :: collections :: HashSet , use std :: time :: Instant 
 
-### `src/list.rs` (Role: general, Lines: 342)
+### `src/list.rs` (Role: general, Lines: 271)
 - **Responsibility**: Core general logic in src/list.rs
-- **Imports**: use crate :: trash :: { self , TrashEntry } , use crate :: ui :: FeedbackKind , use anyhow :: { Context , Result } , use crossterm :: { event :: { self , Event , KeyCode , KeyEvent , KeyModifiers } , execute , terminal :: { disable_raw_mode , enable_raw_mode , EnterAlternateScreen , LeaveAlternateScreen } , } , use ratatui :: { backend :: CrosstermBackend , widgets :: TableState , Terminal } , use std :: collections :: HashSet , use std :: fs , use std :: io , use std :: time :: { Duration , Instant } , use view :: { draw_list_ui , ListViewData } 
+- **Imports**: use crate :: trash :: { self , TrashEntry } , use crate :: ui :: FeedbackKind , use anyhow :: Result , use batch :: { apply_batch_delete , apply_batch_restore } , use crossterm :: { event :: { self , Event , KeyCode , KeyEvent , KeyModifiers } , execute , terminal :: { disable_raw_mode , enable_raw_mode , EnterAlternateScreen , LeaveAlternateScreen } , } , use ratatui :: { backend :: CrosstermBackend , widgets :: TableState , Terminal } , use std :: collections :: HashSet , use std :: io , use std :: time :: { Duration , Instant } , use view :: { draw_list_ui , ListViewData } 
 - **Public Functions & Signatures**:
   ```rust
   fn run () -> Result < () >
@@ -47,9 +51,26 @@ Entrypoint ──> CLI/Parser ──> Domain Logic ──> Infra/IO
   fn run (pattern_str : & str) -> Result < () >
   ```
 
-### `src/restore.rs` (Role: general, Lines: 191)
+### `src/restore/conflict.rs` (Role: general, Lines: 298)
+- **Responsibility**: Core general logic in src/restore/conflict.rs
+- **Imports**: use crate :: trash :: TrashEntry , use crate :: ui , use anyhow :: { Context , Result } , use crossterm :: event :: { self , Event , KeyCode , KeyEvent , KeyModifiers } , use ratatui :: { backend :: CrosstermBackend , layout :: { Constraint , Direction , Layout , Rect } , text :: { Line , Span } , widgets :: { Block , Borders , Clear , Paragraph , Wrap } , Frame , Terminal , } , use std :: fs , use std :: io , use std :: path :: { Path , PathBuf } 
+- **Types & Enums**:
+  ```rust
+  pub enum ConflictAction
+  pub enum RestoreOutcome
+  ```
+- **Public Functions & Signatures**:
+  ```rust
+  fn has_conflict (target : & Path) -> bool
+  fn unique_restore_path (target : & Path) -> PathBuf
+  fn restore_with_action (entry : & TrashEntry , action : ConflictAction) -> Result < RestoreOutcome >
+  fn conflict_key_action (key : KeyEvent) -> Option < ConflictAction >
+  fn prompt_conflict_in_tui (terminal : & mut Terminal < CrosstermBackend < io :: Stdout > > , target : & Path ,) -> Result < ConflictAction >
+  ```
+
+### `src/restore.rs` (Role: general, Lines: 203)
 - **Responsibility**: Core general logic in src/restore.rs
-- **Imports**: use crate :: trash :: { self , TrashEntry } , use crate :: ui , use anyhow :: { Context , Result } , use crossterm :: { event :: { self , Event , KeyCode , KeyModifiers } , execute , terminal :: { disable_raw_mode , enable_raw_mode , EnterAlternateScreen , LeaveAlternateScreen } , } , use humansize :: { format_size , BINARY } , use ratatui :: { backend :: CrosstermBackend , layout :: { Constraint , Direction , Layout } , widgets :: { Block , Borders , Paragraph , Row , Table , TableState } , Terminal , } , use std :: collections :: HashSet , use std :: fs , use std :: io 
+- **Imports**: pub use conflict :: { has_conflict , prompt_conflict_in_tui , restore_with_action , ConflictAction , RestoreOutcome , } , use crate :: trash :: { self , TrashEntry } , use crate :: ui , use anyhow :: Result , use crossterm :: { event :: { self , Event , KeyCode , KeyModifiers } , execute , terminal :: { disable_raw_mode , enable_raw_mode , EnterAlternateScreen , LeaveAlternateScreen } , } , use humansize :: { format_size , BINARY } , use ratatui :: { backend :: CrosstermBackend , layout :: { Constraint , Direction , Layout } , widgets :: { Block , Borders , Paragraph , Row , Table , TableState } , Terminal , } , use std :: collections :: HashSet , use std :: io 
 - **Public Functions & Signatures**:
   ```rust
   fn run (overwrite : bool) -> Result < () >

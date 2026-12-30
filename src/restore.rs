@@ -1,6 +1,12 @@
+pub mod conflict;
+
+pub use conflict::{
+    has_conflict, prompt_conflict_in_tui, restore_with_action, ConflictAction, RestoreOutcome,
+};
+
 use crate::trash::{self, TrashEntry};
 use crate::ui;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use crossterm::{
     event::{self, Event, KeyCode, KeyModifiers},
     execute,
@@ -14,14 +20,13 @@ use ratatui::{
     Terminal,
 };
 use std::collections::HashSet;
-use std::fs;
 use std::io;
 
 pub fn run(overwrite: bool) -> Result<()> {
     let entries = trash::list_entries()?;
 
     if entries.is_empty() {
-        println!("Trash is empty 🗑️");
+        println!("Trash is empty");
         return Ok(());
     }
 
@@ -32,43 +37,50 @@ pub fn run(overwrite: bool) -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
 
     let selected_indices = run_restore_tui(&mut terminal, &entries)?;
+    let mut ordered: Vec<usize> = selected_indices.into_iter().collect();
+    ordered.sort_unstable();
+    let decisions = collect_decisions(&mut terminal, &entries, &ordered, overwrite)?;
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
 
-    if selected_indices.is_empty() {
+    if ordered.is_empty() {
         println!("No files selected for restoration.");
         return Ok(());
     }
 
-    for idx in selected_indices {
+    for (idx, action) in decisions {
         let entry = &entries[idx];
-        restore_entry(entry, overwrite)?;
+        match restore_with_action(entry, action)? {
+            RestoreOutcome::Restored(p) => println!("Restored: {}", p.display()),
+            RestoreOutcome::KeptBoth(p) => println!("Kept both (restored as): {}", p.display()),
+            RestoreOutcome::Skipped(p) => println!("Skipped (already exists): {}", p.display()),
+        }
     }
 
     Ok(())
 }
 
-fn restore_entry(entry: &TrashEntry, overwrite: bool) -> Result<()> {
-    let target = &entry.original_path;
-
-    if target.exists() && !overwrite {
-        println!("Skipped (already exists): {}", target.display());
-        return Ok(());
+fn collect_decisions(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    entries: &[TrashEntry],
+    ordered: &[usize],
+    overwrite: bool,
+) -> Result<Vec<(usize, ConflictAction)>> {
+    let mut decisions = Vec::with_capacity(ordered.len());
+    for &idx in ordered {
+        let target = &entries[idx].original_path;
+        let action = if overwrite {
+            ConflictAction::Replace
+        } else if has_conflict(target) {
+            prompt_conflict_in_tui(terminal, target)?
+        } else {
+            ConflictAction::Skip
+        };
+        decisions.push((idx, action));
     }
-
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    fs::rename(&entry.trash_path, target)
-        .with_context(|| format!("Failed to restore to {}", target.display()))?;
-
-    let _ = fs::remove_file(&entry.info_path);
-
-    println!("Restored: {}", target.display());
-    Ok(())
+    Ok(decisions)
 }
 
 fn build_restore_row(idx: usize, e: &TrashEntry, selected: &HashSet<usize>) -> Row<'static> {

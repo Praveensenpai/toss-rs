@@ -1,8 +1,10 @@
+mod batch;
 mod view;
 
 use crate::trash::{self, TrashEntry};
 use crate::ui::FeedbackKind;
-use anyhow::{Context, Result};
+use anyhow::Result;
+use batch::{apply_batch_delete, apply_batch_restore};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
     execute,
@@ -10,21 +12,21 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, widgets::TableState, Terminal};
 use std::collections::HashSet;
-use std::fs;
 use std::io;
 use std::time::{Duration, Instant};
 use view::{draw_list_ui, ListViewData};
 
-struct AppState {
-    entries: Vec<TrashEntry>,
+pub(super) struct AppState {
+    pub(super) entries: Vec<TrashEntry>,
     table: TableState,
     filter: String,
     searching: bool,
     selected: HashSet<usize>,
     feedback: Option<(String, FeedbackKind, Instant)>,
     visual_anchor: Option<(usize, HashSet<usize>)>,
-    restored_count: usize,
-    deleted_count: usize,
+    pub(super) restored_count: usize,
+    pub(super) skipped_count: usize,
+    pub(super) deleted_count: usize,
 }
 
 impl AppState {
@@ -42,11 +44,12 @@ impl AppState {
             feedback: None,
             visual_anchor: None,
             restored_count: 0,
+            skipped_count: 0,
             deleted_count: 0,
         }
     }
 
-    fn set_feedback(&mut self, msg: String, kind: FeedbackKind) {
+    pub(super) fn set_feedback(&mut self, msg: String, kind: FeedbackKind) {
         self.feedback = Some((msg, kind, Instant::now()));
     }
 
@@ -62,7 +65,7 @@ impl AppState {
             .collect()
     }
 
-    fn target_indices(&self, filtered: &[usize]) -> Vec<usize> {
+    pub(super) fn target_indices(&self, filtered: &[usize]) -> Vec<usize> {
         if !self.selected.is_empty() {
             return self.selected.iter().copied().collect();
         }
@@ -73,7 +76,7 @@ impl AppState {
             .collect()
     }
 
-    fn reload_entries(&mut self) -> Result<bool> {
+    pub(super) fn reload_entries(&mut self) -> Result<bool> {
         self.entries = trash::list_entries()?;
         self.selected.clear();
         self.visual_anchor = None;
@@ -140,37 +143,6 @@ impl AppState {
         }
     }
 
-    fn apply_one_entry(&mut self, entry: &TrashEntry, is_restore: bool) -> Result<String> {
-        let name = entry
-            .original_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| entry.original_path.to_string_lossy().into_owned());
-        if is_restore {
-            restore_entry(entry, true)?;
-            self.restored_count += 1;
-        } else {
-            delete_entry(entry)?;
-            self.deleted_count += 1;
-        }
-        Ok(name)
-    }
-
-    fn apply_batch(&mut self, filtered: &[usize], is_restore: bool) -> Result<bool> {
-        let targets = self.target_indices(filtered);
-        let mut ok_names = Vec::new();
-        let mut errors = Vec::new();
-        for idx in targets {
-            let entry = self.entries[idx].clone();
-            match self.apply_one_entry(&entry, is_restore) {
-                Ok(name) => ok_names.push(name),
-                Err(e) => errors.push(format!("{e}")),
-            }
-        }
-        report_batch(self, &ok_names, &errors, is_restore);
-        self.reload_entries()
-    }
-
     fn move_selection(&mut self, filtered: &[usize], down: bool) {
         let len = filtered.len();
         let next = match self.table.selected() {
@@ -195,7 +167,12 @@ impl AppState {
         self.selected = updated;
     }
 
-    fn handle_key(&mut self, key: KeyEvent, filtered: &[usize]) -> Result<bool> {
+    fn handle_key(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+        key: KeyEvent,
+        filtered: &[usize],
+    ) -> Result<bool> {
         if self.searching {
             self.handle_search_key(key);
             return Ok(false);
@@ -219,39 +196,14 @@ impl AppState {
             KeyCode::Char('v') => self.toggle_visual(filtered),
             KeyCode::Char(' ') | KeyCode::Enter => self.toggle_current(filtered),
             KeyCode::Char('a') => self.toggle_all(filtered),
-            KeyCode::Char('r') => return self.apply_batch(filtered, true),
-            KeyCode::Char('d') | KeyCode::Delete => return self.apply_batch(filtered, false),
+            KeyCode::Char('r') => return apply_batch_restore(self, terminal, filtered),
+            KeyCode::Char('d') | KeyCode::Delete => return apply_batch_delete(self, filtered),
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(filtered, true),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(filtered, false),
             _ => {}
         }
         Ok(false)
     }
-}
-
-fn report_batch(app: &mut AppState, ok_names: &[String], errors: &[String], is_restore: bool) {
-    if ok_names.is_empty() {
-        if let Some(first_err) = errors.first() {
-            app.set_feedback(format!("Failed: {first_err}"), FeedbackKind::Alert);
-        }
-        return;
-    }
-    let (msg, kind) = if is_restore {
-        let label = if ok_names.len() == 1 {
-            format!("✔ Restored '{}'", ok_names[0])
-        } else {
-            format!("✔ Restored {} items", ok_names.len())
-        };
-        (label, FeedbackKind::Success)
-    } else {
-        let label = if ok_names.len() == 1 {
-            format!("Deleted '{}'", ok_names[0])
-        } else {
-            format!("Permanently deleted {} items", ok_names.len())
-        };
-        (label, FeedbackKind::Warn)
-    };
-    app.set_feedback(msg, kind);
 }
 
 pub fn run() -> Result<()> {
@@ -271,6 +223,9 @@ pub fn run() -> Result<()> {
     terminal.show_cursor()?;
     if app.restored_count > 0 {
         println!("✔ Restored {} item(s)", app.restored_count);
+    }
+    if app.skipped_count > 0 {
+        println!("Skipped {} conflicting item(s)", app.skipped_count);
     }
     if app.deleted_count > 0 {
         println!("Permanently deleted {} item(s)", app.deleted_count);
@@ -309,34 +264,8 @@ fn run_app(
         let Event::Key(key) = event::read()? else {
             continue;
         };
-        if app.handle_key(key, &filtered)? {
+        if app.handle_key(terminal, key, &filtered)? {
             return Ok(());
         }
     }
-}
-
-fn restore_entry(entry: &TrashEntry, overwrite: bool) -> Result<()> {
-    let target = &entry.original_path;
-    if target.exists() && !overwrite {
-        return Ok(());
-    }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::rename(&entry.trash_path, target)
-        .with_context(|| format!("Failed to restore to {}", target.display()))?;
-    let _ = fs::remove_file(&entry.info_path);
-    Ok(())
-}
-
-fn delete_entry(entry: &TrashEntry) -> Result<()> {
-    if entry.trash_path.exists() {
-        let _ = if entry.trash_path.is_dir() {
-            fs::remove_dir_all(&entry.trash_path)
-        } else {
-            fs::remove_file(&entry.trash_path)
-        };
-    }
-    let _ = fs::remove_file(&entry.info_path);
-    Ok(())
 }
