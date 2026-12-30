@@ -1,4 +1,4 @@
-# 🗑️ toss (toss-rs)
+# toss (toss-rs)
 
 > **A blazing-fast, FreeDesktop.org-compliant Rust alternative to `trash-cli` with a beautiful TUI.**
 
@@ -14,21 +14,21 @@
 
 ---
 
-## ⚡ Key Features
+## Key Features
 
-- **⚡ Blazing Fast**: Written in pure Rust for instant execution and minimal resource usage.
-- **🖥️ Beautiful Interactive TUI**: Terminal user interface powered by [`ratatui`](https://ratatui.rs) and [`crossterm`](https://crates.io/crates/crossterm).
-- **🔍 Live Search & Filtering**: Press `/` in the list view to search trashed files on-the-fly.
-- **♻️ Interactive Multi-Select Restore**: Easily toggle files with `Space` and restore them to their original location.
-- **🧹 Age-Based Purging**: Clear items older than N days with `toss empty <days>`.
-- **🎯 Glob Pattern Matching**: Remove specific items from trash using patterns with `toss rm "*.log"`.
-- **🛡️ 100% FreeDesktop Compliant**: Fully compatible with GNOME, KDE, XFCE, and other standard desktop environments.
+- **Blazing Fast**: Written in pure Rust for instant execution and minimal resource usage.
+- **Beautiful Interactive TUI**: Terminal user interface powered by [`ratatui`](https://ratatui.rs) and [`crossterm`](https://crates.io/crates/crossterm).
+- **Live Search & Filtering**: Press `/` in the list view to search trashed files on-the-fly.
+- **Interactive Multi-Select Restore**: Easily toggle files with `Space` and restore them to their original location.
+- **Age-Based Purging**: Clear items older than N days with `toss empty <days>`.
+- **Glob Pattern Matching**: Remove specific items from trash using patterns with `toss rm "*.log"`.
+- **100% FreeDesktop Compliant**: Fully compatible with GNOME, KDE, XFCE, and other standard desktop environments.
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
-### 🪄 One-Liner Magic (Recommended)
+### One-Liner Magic (Recommended)
 
 Paste this into your terminal to install `toss` automatically:
 
@@ -38,7 +38,7 @@ curl -sSL -H "Cache-Control: no-cache" https://raw.githubusercontent.com/Praveen
 
 <br>
 
-### 🛠️ Building From Source
+### Building From Source
 
 ```bash
 git clone https://github.com/Praveensenpai/toss-rs.git
@@ -49,7 +49,7 @@ install -Dm 755 target/release/toss ~/.local/bin/toss
 
 <br>
 
-### ⚡ Manual Shell Autocompletions Setup
+### Manual Shell Autocompletions Setup
 
 If installing manually from source or via `cargo install`, generate and install autocompletions for your shell:
 
@@ -74,7 +74,7 @@ toss completions fish > ~/.config/fish/completions/toss.fish
 
 <br>
 
-### ⚠️ Aliasing `rm` to `toss put` (Optional)
+### Aliasing `rm` to `toss put` (Optional)
 
 If you want `rm` to safely move files to trash instead of permanently unlinking them, run the one-liner for your shell:
 
@@ -97,7 +97,7 @@ echo "alias rm='toss put'" >> ~/.config/fish/config.fish
 
 ---
 
-## 📖 Usage
+## Usage
 
 ### Commands
 
@@ -124,7 +124,7 @@ echo "alias rm='toss put'" >> ~/.config/fish/config.fish
 
 ---
 
-## 🛠️ Architecture & Tech Stack
+## Architecture & Tech Stack
 
 | Component | Technology | Description |
 | :--- | :--- | :--- |
@@ -135,6 +135,6 @@ echo "alias rm='toss put'" >> ~/.config/fish/config.fish
 
 ---
 
-## 📜 License
+## License
 
 Distributed under the [MIT License](LICENSE).
