@@ -477,6 +477,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "koushin"
+version = "0.1.0"
+source = "git+https://github.com/Praveensenpai/koushin.git?tag=v0.1.0#8f876b74454933b670737cb2b41bd66ae239322e"
+
+[[package]]
 name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -847,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "toss"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -857,6 +862,7 @@ dependencies = [
  "dirs",
  "glob",
  "humansize",
+ "koushin",
  "ratatui",
 ]
 

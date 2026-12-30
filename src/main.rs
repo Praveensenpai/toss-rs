@@ -2,7 +2,15 @@ mod empty;
 mod list;
 mod remove;
 mod restore;
-mod self_update;
+const UPDATE: koushin::UpdateConfig = koushin::UpdateConfig::new(
+    "Praveensenpai/toss-rs",
+    "toss",
+    env!("CARGO_PKG_VERSION"),
+    "TOSS_NO_UPDATE_CHECK",
+)
+.with_preferred_asset(koushin::PreferredAsset::linux_x86_64(
+    "toss-x86_64-unknown-linux-gnu.tar.gz",
+));
 mod trash;
 mod ui;
 
@@ -70,13 +78,13 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(Command::Update { yes }) = cli.command {
-        return self_update::run_update_cli(yes).map_err(|e| anyhow::anyhow!("{e}"));
+        return koushin::run_update_cli(&UPDATE, yes).map_err(|e| anyhow::anyhow!("{e}"));
     }
     let skip_check = matches!(cli.command, Some(Command::Completions { .. }));
     let update_rx = if skip_check {
         None
     } else {
-        self_update::spawn_background_check()
+        koushin::spawn_background_check(&UPDATE)
     };
     let result = match cli.command {
         Some(Command::Put { files }) => trash::put(&files),
@@ -92,6 +100,6 @@ fn main() -> Result<()> {
         Some(Command::Update { .. }) => Ok(()),
         None => list::run(),
     };
-    self_update::report_if_ready(update_rx);
+    koushin::report_if_ready(&UPDATE, update_rx);
     result
 }
