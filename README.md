@@ -1,56 +1,83 @@
 <div align="center">
 
-# Toss
+# toss
 
-Move files to the trash from your terminal and restore them when you need them.
+**A fast, safe terminal trash manager that lets you recover deleted files instead of losing them forever.**
 
-[![Download](https://img.shields.io/badge/Download-89b4fa?style=flat&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/toss-rs/releases/latest) [![Get help](https://img.shields.io/badge/Get_help-cba6f7?style=flat&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/toss-rs/issues)
+[![Download Latest](https://img.shields.io/badge/Download-Latest_Release-89b4fa?style=for-the-badge&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/toss-rs/releases/latest)
+[![Quick Start](https://img.shields.io/badge/Quick_Start-Install-a6e3a1?style=for-the-badge&logo=linux&logoColor=1e1e2e)](#quick-start)
+[![Usage](https://img.shields.io/badge/Usage-Commands-cba6f7?style=for-the-badge&logo=gnubash&logoColor=1e1e2e)](#usage)
+[![Report Issue](https://img.shields.io/badge/Support-Issues-f38ba8?style=for-the-badge&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/toss-rs/issues)
+
+![Release](https://img.shields.io/github/v/release/Praveensenpai/toss-rs?style=flat-square&color=cba6f7)
+![Platform](https://img.shields.io/badge/Platform-Linux-FCC624?style=flat-square&logo=linux&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-89b4fa?style=flat-square)
 
 </div>
 
-![Toss preview](assets/demo.gif)
+---
 
-## Get started
+## <img src="https://api.iconify.design/lucide/play-circle.svg?color=%23cba6f7" width="18" height="18" align="absmiddle" /> Showcase
 
-Install Toss on Linux, then run `toss` to browse the trash.
+<div align="center">
+  <img src="assets/demo.gif" alt="toss demo" width="820" />
+</div>
+
+---
+
+## <img src="https://api.iconify.design/lucide/sparkles.svg?color=%23cba6f7" width="18" height="18" align="absmiddle" /> Features
+
+| | Feature | What it does |
+| :---: | :--- | :--- |
+| <img src="https://api.iconify.design/lucide/shield-check.svg?color=%23a6e3a1" width="16" height="16" /> | **Safe Restore** | Asks before overwriting existing files: **Skip** (default), **Keep Both**, or **Replace**. |
+| <img src="https://api.iconify.design/lucide/search.svg?color=%2389b4fa" width="16" height="16" /> | **Live Search & Restore** | Browse your trash interactively, filter with `/`, and restore multiple items at once. |
+| <img src="https://api.iconify.design/lucide/trash-2.svg?color=%23f9e2af" width="16" height="16" /> | **Smart Cleanup** | Empty items older than N days or match filenames with patterns like `*.log`. |
+| <img src="https://api.iconify.design/lucide/check-circle.svg?color=%23cba6f7" width="16" height="16" /> | **Desktop Compatible** | Shares the standard `~/.local/share/Trash` folder with GNOME, KDE, and XFCE. |
+
+---
+
+## <img src="https://api.iconify.design/lucide/download.svg?color=%2389b4fa" width="18" height="18" align="absmiddle" /> Quick Start
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Praveensenpai/toss-rs/main/install.sh | bash
 ```
 
-## Try it out
+Update anytime:
 
-- Move a file to the trash with `toss put draft.txt`.
-- Run `toss restore` to get it back. If the name is taken, choose **Keep Both** to save both files.
-
-Emptying the trash permanently deletes its contents.
+```bash
+toss update
+```
 
 <details>
-<summary>Commands and keyboard shortcuts</summary>
+<summary>Build from source and optional shell alias</summary>
 
-### Commands
+```bash
+git clone https://github.com/Praveensenpai/toss-rs.git
+cd toss-rs && cargo build --release
+install -Dm 755 target/release/toss ~/.local/bin/toss
+```
 
-| Command | Description |
-| :--- | :--- |
-| `toss put <files>` | Move files or directories to the trashcan |
-| `toss list` / `toss` | Open interactive TUI to browse trashed files |
-| `toss restore` | Open interactive multi-select TUI to restore files (conflict prompt: Skip / Keep Both / Replace, default Skip) |
-| `toss restore --overwrite` | Restore files and overwrite existing files if present |
-| `toss empty` | Permanently delete all trashed files |
-| `toss empty 7` | Empty files trashed more than 7 days ago |
-| `toss rm "*.o"` | Delete trashed items matching a glob pattern |
-
-### TUI Keybindings
-
-- **`j` / `k` or `↓` / `↑`**: Navigate through entries
-- **`/`**: Live search & filter
-- **`Space` / `Enter`**: Toggle selection
-- **`v`**: Visual range mode (auto-selects rows as you navigate with `j`/`k`)
-- **`r`**: Restore selected / highlighted items (opens a conflict prompt defaulting to ** Skip** with ** Keep Both** and ** Replace** options when a destination already exists)
-- **`d`**: Permanently delete selected / highlighted items
-- **`a`**: Select all / Deselect all
-- **`q` or `Esc`**: Quit / Close
+Optional: add `alias rm='toss put'` to `~/.bashrc` or `~/.zshrc` (use `\rm` to delete permanently).
 
 </details>
 
-[License](LICENSE)
+---
+
+## <img src="https://api.iconify.design/lucide/terminal.svg?color=%23a6e3a1" width="18" height="18" align="absmiddle" /> Usage
+
+```bash
+toss put notes.txt          # Move to trash
+toss                        # Browse and manage trash
+toss restore                # Restore interactively (Skip / Keep Both / Replace)
+toss restore --overwrite    # Replace conflicts without prompting
+toss empty 7                # Delete items older than 7 days
+toss rm "*.log"             # Delete matching items
+```
+
+Keys: `j/k` move, `/` search, `Space` select, `v` range select, `r` restore, `d` delete, `a` toggle all, `q` quit.
+
+---
+
+## License
+
+MIT License · [Praveensenpai](https://github.com/Praveensenpai)
